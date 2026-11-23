@@ -2397,7 +2397,7 @@ var CSS_PESAN_WA = "*{box-sizing:border-box}\n.modul-wa{font:15px/1.45 system-ui
  *  Definisi ITB/ITW/koefisien mengikuti LENSA PK.
  * ========================================================================== */
 
-var VERSI = '2.0.2';
+var VERSI = '2.1.0'; // 2.1.0 (LENSA Suite 5D): menu nyala/mati per peran dari Pusat Kendali LENSA
 var UJI = { hariIni: null, jam: null };
 
 var NAMA_BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
@@ -3441,6 +3441,9 @@ var PEMISAH = '\u0001';
 function sinkAktif() { var s = DB.sinkron; return !!(s && s.url && (s.token || s.kunci)); }
 function terdaftar() { var s = DB.sinkron; return !!(s && s.url && s.token); }
 function infoAkses() { return (DB.sinkron && DB.sinkron.akses) || null; }
+/** 2.1.0 (LENSA Suite 5D): menu yang dimatikan pengelola untuk peran gadget ini (Pemilik selalu lengkap). */
+function menuMati() { var a = infoAkses(); return a && a.peran !== 'Pemilik' && Array.isArray(a.menuMati) ? a.menuMati : []; }
+function teksMenuMati(a) { return a && Array.isArray(a.menuMati) ? a.menuMati.slice().sort().join(',') : ''; }
 /** 1.8 (LENSA Suite 2C): 4 peran standar; peran lama "Pengguna" = Pelaksana. */
 function peranTampil(x) { return x === 'Pemilik' || x === 'Mitra' || x === 'Pengamat' ? x : 'Pelaksana'; }
 function hakLihat() { var a = infoAkses(); return !!(terdaftar() && a && a.hak === 'Lihat'); }
@@ -3587,7 +3590,7 @@ async function sinkronkan(opsi) {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) { sk.status = 'offline'; if (typeof renderNav === 'function') renderNav(); return { ok: false }; }
   SINK.jalan = true; sk.status = 'jalan';
   if (typeof renderNav === 'function') renderNav();
-  var berubah = false, terkirim = 0, diterima = 0, lensaMasuk = 0;
+  var berubah = false, terkirim = 0, diterima = 0, lensaMasuk = 0, menuBerubah = false;
   try {
     await pastikanTerdaftar();
     if (sk.tarikUlang) { sk.seq = 0; sk.tarikUlang = false; } // gadget hanya lihat mengubah sesuatu: ambil ulang isi Google Sheet
@@ -3622,7 +3625,7 @@ async function sinkronkan(opsi) {
       if (t.lensa && t.lensa.masuk) lensaMasuk += t.lensa.masuk;
       (t.item || []).forEach(function (it) { if (terapkanButir(it)) { berubah = true; diterima++; } });
       if (t.lensa) sk.lensa = t.lensa;
-      if (t.akses) sk.akses = t.akses;
+      if (t.akses) { if (teksMenuMati(sk.akses) !== teksMenuMati(t.akses)) menuBerubah = true; sk.akses = t.akses; }
       sk.seq = t.seq;
       lagi = !!t.lagi;
     }
@@ -3640,6 +3643,7 @@ async function sinkronkan(opsi) {
     SINK.jalan = false;
   }
   if (berubah && typeof setelahSinkron === 'function') setelahSinkron();
+  else if (menuBerubah && typeof render === 'function' && typeof M !== 'undefined' && M) render(true); // 5D: menu berubah → tampilan disegarkan
   else if (typeof renderNav === 'function') renderNav();
   if (SINK.ulang) { SINK.ulang = false; jadwalSinkron(500); }
   return { ok: !sk.galat, terkirim: terkirim, diterima: diterima, galat: sk.galat, lensaMasuk: lensaMasuk, lensa: lensaAktif() };
@@ -5338,9 +5342,12 @@ function cariUnit(id) {
 
 /* ---------------- kerangka & render ---------------- */
 
+/* 2.1.0 (LENSA Suite 5D): menu yang dimatikan dari Pusat Kendali LENSA tidak tampil; Dasbor & Data selalu ada. */
+function tabTerlihat() { var mati = typeof menuMati === 'function' ? menuMati() : []; return TAB.filter(function (t) { return mati.indexOf(t[0]) < 0; }); }
+function tabBoleh(t) { return tabTerlihat().some(function (x) { return x[0] === t; }); }
 function renderNav() {
   var jJanji = M ? M.units.filter(function (u) { return u.janji && u.janji <= hariIni(); }).length : 0;
-  $('#nav').innerHTML = TAB.map(function (t) {
+  $('#nav').innerHTML = tabTerlihat().map(function (t) {
     var lenc = t[0] === 'hubungi' && jJanji ? '<span class="lencana" title="janji bayar jatuh tempo">' + jJanji + '</span>' : '';
     return '<button type="button" data-a="tab" data-v="' + t[0] + '"' + (UI.tab === t[0] ? ' aria-current="page"' : '') + '>' + ikon(t[0]) + '<span>' + t[1] + '</span>' + lenc + '</button>';
   }).join('') +
@@ -5365,6 +5372,7 @@ function renderNav() {
 var LAYAR = {};
 function render(pertahankanGulir) {
   var y = window.scrollY;
+  if (!tabBoleh(UI.tab)) UI.tab = 'dasbor'; // 5D: menu yang baru dimatikan → Dasbor
   renderNav();
   var isi = $('#isi');
   isi.innerHTML = '<div class="isi-dalam">' + (LAYAR[UI.tab] || LAYAR.dasbor)() + '</div>';
@@ -5376,6 +5384,7 @@ function render(pertahankanGulir) {
 function muatUlang(pertahankan) { M = hitung(); render(pertahankan !== false); }
 
 function keTab(t, saring) {
+  if (!tabBoleh(t)) { toast('Menu ini dimatikan oleh pengelola (LENSA PK).'); t = 'dasbor'; saring = null; }
   UI.tab = t;
   if (saring) UI.saring = Object.assign({ q: '', kat: [], kec: '', yys: '', pembina: '', tindak: '', urut: 'tidak' }, saring);
   tutupLaci();
